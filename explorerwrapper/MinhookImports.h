@@ -7,9 +7,32 @@
 #include "TypeDefinitions.h"
 #include "MinHook.h"
 #include "NscTree.h"
+//teszt
+static void DebugAltTabTheme(
+    LPCWSTR api,
+    LPCWSTR classList)
+{
+    if (!classList ||
+        !StrStrIW(classList, L"AltTab"))
+        return;
+
+    dbgprintf(
+        L"[AltTab Theme] API: %s\n"
+        L"Class: %s\n"
+        L"Current thread: %u\n"
+        L"Tray thread: %u\n"
+        L"Local theme loaded: %s\n",
+        api,
+        classList,
+        GetCurrentThreadId(),
+        g_dwTrayThreadId,
+        g_loadedTheme ? L"YES" : L"NO");
+}
 
 HTHEME __stdcall OpenThemeData_Hook(HWND hwnd, LPCWSTR pszClassList)
 {
+	DebugAltTabTheme(L"OpenThemeData", pszClassList);
+
 	if (g_dwTrayThreadId > 0 && g_dwTrayThreadId != GetCurrentThreadId())
 		return fOpenThemeData(hwnd, pszClassList);
 
@@ -27,6 +50,8 @@ HTHEME __stdcall OpenThemeData_Hook(HWND hwnd, LPCWSTR pszClassList)
 
 HTHEME __stdcall OpenThemeDataForDpi_Hook(HWND hwnd, LPCWSTR pszClassList, UINT dpi)
 {
+	 DebugAltTabTheme(L"OpenThemeDataForDpi", pszClassList);
+
 	if (g_dwTrayThreadId > 0 && g_dwTrayThreadId != GetCurrentThreadId())
 		return fOpenThemeDataForDpi(hwnd, pszClassList, dpi);
 
@@ -57,6 +82,8 @@ HTHEME __stdcall OpenThemeDataForDpi_Hook(HWND hwnd, LPCWSTR pszClassList, UINT 
 
 HTHEME __stdcall OpenThemeDataEx_Hook(HWND hwnd, LPCWSTR pszClassList, DWORD dwFlags)
 {
+	 DebugAltTabTheme(L"OpenThemeDataEx", pszClassList);
+	 
 	if (g_dwTrayThreadId > 0 && g_dwTrayThreadId != GetCurrentThreadId())
 		return fOpenThemeDataEx(hwnd, pszClassList, dwFlags);
 

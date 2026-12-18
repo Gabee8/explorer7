@@ -271,3 +271,229 @@ Contributors: DON'T COMMIT YOUR MODIFIED `libMinHook.x64.lib` UNLESS SPECIFIED!
 The code for the project is licensed under GPLv3, to allow both for further research and for power-users to be able to make their own modifications. For the safety of users and developers alike, inclusion of compiled explorer7 DLL files in any form (whether compiled from source, forks of the source code, or from the release repository) in modified Windows ISOs, or "transformation packs", is discouraged, though any such use, must be in compliance with the license.
 
 We reserve every right to act against unauthorised usage of the software, as outlined above.
+
+---
+
+# Explorer7 – Aero Integration
+
+An extended version of Explorer7 that integrates additional Aero-era
+desktop functionality into the Windows 10 and Windows 11 environment.
+
+All three components are integrated into the Explorer7 wrapper.
+No Windhawk installation or Windhawk scripts are required.
+
+## Features
+
+### Aero Notification Bridge
+
+- Forwards modern Windows toast notifications as classic notification balloons.
+- Preserves application names, notification text and application icons.
+- Supports original notification activation on supported applications.
+- Supports modern UWP and desktop application notifications.
+- Displays the notification area icon only when needed.
+- Supports large notification icons.
+- Preserves notifications in the modern Windows Notification Center.
+
+### AutoPlay
+
+- Custom Win32 AutoPlay dialog.
+- Automatic removable-media and optical-disc detection.
+- Audio CD and data-disc detection.
+- Picture, music and video content detection.
+- Enumeration of registered Windows AutoPlay handlers.
+- Original application icons and localized handler descriptions.
+- Support for registered Win32, COM-based and compatible modern handlers.
+- Remembered AutoPlay preferences.
+- Direct audio CD activation for supported media players.
+- Dynamic dialog sizing.
+- Localization using locally available, user-supplied MUI resources.
+- Access to Windows AutoPlay settings.
+
+### Aero Alt+Tab
+
+- Integration of the Windows 7 AltTab component.
+- Searches the Explorer7 directory first, followed by System32.
+- DLL version validation.
+- Support for Explorer7's local visual style.
+- Local theme loading independent of the active Windows visual style.
+- Compatibility handling for tested Windows 10 and Windows 11 builds.
+- Fallback to the baseline shell behavior if initialization fails,
+  the required DLL is missing, or the feature is disabled.
+
+## Requirements
+
+- A working Explorer7 installation.
+- A compatible 64-bit Windows 10 or Windows 11 installation.
+- Notification access enabled for notification forwarding.
+- Original Windows 7 components supplied by the user where required.
+
+Microsoft Windows binaries, MUI files and visual styles are not
+distributed with this project.
+
+The integrated wrapper has been built using the static C/C++ runtime
+(/MT) and successfully tested without a separately installed
+Visual C++ Redistributable.
+
+## Installation
+
+1. Set up Explorer7 according to the original project documentation.
+2. Back up the existing Explorer7 wrapper.
+3. Replace the wrapper with the Aero Integration build.
+4. Configure the optional features using the registry settings below.
+5. Restart Explorer7.
+
+For Aero Alt+Tab, provide a compatible Windows 7 AltTab.dll and its
+corresponding language resources.
+
+The loader searches for AltTab.dll in the Explorer7 directory first,
+then in the Windows System32 directory.
+
+The Explorer7 local theme is expected at:
+
+    theme\aero.msstyles
+
+Language-specific resources should be placed in the corresponding
+language directory, for example:
+
+    en-US\
+    hu-HU\
+
+## Registry Configuration
+
+Registry path:
+
+    HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced
+
+All settings are DWORD (32-bit) values.
+
+| Value | Default | Description |
+|---|---:|---|
+| AeroEnableNotificationBridge | 1 | Enable notification forwarding |
+| AeroEnableAutoPlay | 1 | Enable the AutoPlay integration |
+| AeroEnableAltTab | 0 | Enable Aero Alt+Tab |
+| AeroEnableDebugLog | 0 | Enable diagnostic logging |
+
+Value 1 enables the feature.
+Value 0 disables the feature.
+
+Example registry configuration enabling all three features:
+
+```reg
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced]
+"AeroEnableNotificationBridge"=dword:00000001
+"AeroEnableAutoPlay"=dword:00000001
+"AeroEnableAltTab"=dword:00000001
+"AeroEnableDebugLog"=dword:00000000
+```
+
+Restart Explorer7 after changing the settings.
+
+## Building from Source
+
+Build environment used during development:
+
+- Visual Studio 2026 Build Tools
+- MSVC C++ compiler
+- Windows SDK
+- MSBuild
+- Visual Studio Code (optional)
+
+The full Visual Studio IDE is not required.
+
+### MinHook
+
+Obtain the MinHook source code and place it in the minhook directory
+at the root of the repository.
+
+MinHook must be built using a compiler compatible with the Explorer7
+project configuration.
+
+Building MinHook from source is recommended to avoid compiler-version
+mismatches and linker errors such as C1047 and LNK1257.
+
+MinHook is available at:
+
+https://github.com/TsudaKageyu/minhook
+
+### Build commands
+
+Run the following PowerShell commands from the repository root.
+
+```powershell
+$msbuild = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe"
+
+$toolset = ([xml](Get-Content ".\explorerwrapper\explorerwrapper.vcxproj" -Raw)).Project.PropertyGroup |
+    Where-Object { $_.Condition -like "*Release|x64*" -and $_.PlatformToolset } |
+    Select-Object -First 1 -ExpandProperty PlatformToolset
+
+& $msbuild "minhook\build\VC17\libMinHook.vcxproj" /t:Rebuild /p:Configuration=Release /p:Platform=x64 "/p:PlatformToolset=$toolset" /p:WholeProgramOptimization=false
+
+Copy-Item ".\minhook\build\VC17\lib\Release\libMinHook.x64.lib" ".\explorerwrapper\libMinHook.x64.lib" -Force
+
+& $msbuild "explorerwrapper\explorerwrapper.vcxproj" /t:Rebuild /p:Configuration=Release /p:Platform=x64
+```
+
+Adjust the MSBuild path if necessary.
+
+## Tested Windows Versions
+
+| Operating System | Status |
+|---|---|
+| Windows 10 LTSC 2021 (19044) | Tested |
+| Windows 11 23H2 (22631) | Tested |
+| Windows 11 24H2 (26100) | Tested |
+
+English and Hungarian localization have been tested.
+
+These results represent initial development testing and do not
+guarantee compatibility with every system configuration or
+future Windows update.
+
+## Known Limitations
+
+- Modern notification forwarding depends on Windows notification services
+  and notification access permissions.
+- Original notifications are not automatically removed from the modern
+  Windows Notification Center.
+- AutoPlay depends on native Windows AutoPlay notifications.
+- Compatibility with every registered AutoPlay handler is not guaranteed.
+- Aero Alt+Tab uses undocumented Windows APIs that may change in future
+  Windows versions.
+- Original Windows resources must be supplied separately.
+
+## Bug Reports
+
+Please use GitHub Issues to report problems.
+
+Include the following information:
+
+- Windows version and build number.
+- Explorer7 version.
+- System display language.
+- Enabled Aero Integration features.
+- Steps to reproduce the issue.
+- Relevant diagnostic log output, if available.
+
+Please remove personal information from logs before submitting them.
+
+## Credits and License
+
+Based on the original Explorer7 project:
+
+https://github.com/world-windows-federation/explorer7
+
+Thanks to the original Explorer7 developers and contributors.
+
+Additional components:
+
+- MinHook
+- SQLite
+
+Aero Integration development: Gabee
+
+This modified Explorer7 project retains the original GPL-3.0 license.
+Third-party components retain their respective licenses.
+
+Microsoft Windows components are not included in this repository.

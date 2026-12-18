@@ -232,4 +232,41 @@
       <Filter>Resource files</Filter>
     </Image>
   </ItemGroup>
+  <ItemGroup>
+    <Filter Include="AeroBridge">
+      <UniqueIdentifier>{B2206B5E-DBCE-4F31-8B1F-33B7992AE391}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="AeroBridge\AeroNotificationBridge.cpp">
+      <Filter>AeroBridge</Filter>
+    </ClCompile>
+    <ClCompile Include="AeroBridge\AutoPlay.cpp">
+      <Filter>AeroBridge</Filter>
+    </ClCompile>
+    <ClCompile Include="AeroBridge\sqlite3.c">
+      <Filter>AeroBridge</Filter>
+    </ClCompile>
+    <ClInclude Include="AeroBridge\AutoPlay.h">
+      <Filter>AeroBridge</Filter>
+    </ClInclude>
+    <ClInclude Include="AeroBridge\AeroModule.h">
+      <Filter>AeroBridge</Filter>
+    </ClInclude>
+    <ClInclude Include="AeroBridge\AeroLifecycle.h">
+      <Filter>AeroBridge</Filter>
+    </ClInclude>
+    <ClInclude Include="AeroBridge\DebugLog.h">
+      <Filter>AeroBridge</Filter>
+    </ClInclude>
+    <ClInclude Include="AeroBridge\resource.h">
+      <Filter>AeroBridge</Filter>
+    </ClInclude>
+    <ClInclude Include="AeroBridge\sqlite3.h">
+      <Filter>AeroBridge</Filter>
+    </ClInclude>
+    <ResourceCompile Include="AeroBridge\AeroAutoPlay.rc">
+      <Filter>AeroBridge</Filter>
+    </ResourceCompile>
+  </ItemGroup>
 </Project>

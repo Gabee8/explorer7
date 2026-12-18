@@ -38,6 +38,39 @@
 #include "PatternImports.h"
 #include "MinhookImports.h"
 #include "TypeDefinitions.h"
+#if defined(EXPLORER7_AERO_INTEGRATED)
+#include "AeroBridge/AeroLifecycle.h"
+#include "AltTab/AltTabIntegration.h"
+#endif
+//new load
+static DWORD WINAPI NotifyModernSessionComplete(LPVOID)
+{
+	HMODULE hModule = LoadLibraryExW(
+		L"twinapi.appcore.dll",
+		nullptr,
+		LOAD_LIBRARY_SEARCH_SYSTEM32);
+
+	if (!hModule)
+		return GetLastError();
+
+	typedef HRESULT(WINAPI* NotifyFn)(void);
+
+	NotifyFn notify = reinterpret_cast<NotifyFn>(
+		GetProcAddress(hModule, "BiNotifyNewSessionComplete"));
+
+	if (!notify)
+	{
+		FreeLibrary(hModule);
+		return ERROR_PROC_NOT_FOUND;
+	}
+
+	HRESULT hr = notify();
+
+	dbgprintf(L"BiNotifyNewSessionComplete: 0x%08X", hr);
+
+	FreeLibrary(hModule);
+	return static_cast<DWORD>(hr);
+}
 
 LRESULT CALLBACK NewTrayProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -48,7 +81,8 @@ LRESULT CALLBACK NewTrayProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 		{
 			CloseThemeData(themeHandles->data[i]);
 		}
-		realloc(themeHandles->data, 0);
+		free(themeHandles->data);
+		themeHandles->data = nullptr;
 		themeHandles->size = 0;
 
 		ThemeManagerInitialize();
@@ -70,8 +104,31 @@ LRESULT CALLBACK NewTrayProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	{
 		if (lParam == 3)
 			return CallWindowProc(g_prevTrayProc, hwnd, 0x5B5, wParam, lParam); //fire ShellDesktopSwitch event
+		
 		if (lParam == 1)
+		{
 			SetEvent(hEvent_DesktopVisible);
+			//New module
+			static LONG notified = 0;
+
+			DWORD shellPid = 0;
+			GetWindowThreadProcessId(GetShellWindow(), &shellPid);
+
+			if (g_osVersion.BuildNumber() >= 10240 &&
+				shellPid == GetCurrentProcessId() &&
+				InterlockedCompareExchange(&notified, 1, 0) == 0)
+			{
+				HANDLE hThread = CreateThread(
+					nullptr, 0,
+					NotifyModernSessionComplete,
+					nullptr, 0, nullptr);
+
+				if (hThread)
+					CloseHandle(hThread);
+				else
+					InterlockedExchange(&notified, 0);
+			}
+		}
 		return 0;
 	}
 
@@ -136,9 +193,169 @@ PVOID WINAPI SHCreateDesktopNEW(PVOID p1)
 	return ret;
 }
 
+// Embedded Aero Notification Bridge, shell process only.
+// Do not start or stop the bridge in DllMain.
+#if defined(EXPLORER7_AERO_INTEGRATED)
+static const wchar_t AeroBridgeRegistryPath[] =
+	L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+
+static bool ReadAeroBridgeFlag(LPCWSTR name, bool defaultValue)
+{
+	DWORD value = 0;
+	DWORD size = sizeof(value);
+	if (RegGetValueW(HKEY_CURRENT_USER, AeroBridgeRegistryPath, name,
+		RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS)
+		return defaultValue;
+	return value != 0;
+}
+
+static void AeroBridgeStatus(LPCWSTR action, DWORD status)
+{
+	WCHAR message[256];
+	if (SUCCEEDED(StringCchPrintfW(message, ARRAYSIZE(message),
+		L"[Explorer7/AeroBridge] %s: %lu\n", action, status)))
+		OutputDebugStringW(message);
+}
+
+static bool IsAeroShellReady()
+{
+	DWORD desktopPid = 0, trayPid = 0;
+	HWND desktop = GetShellWindow();
+	HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+	if (!desktop || !tray)
+		return false;
+	GetWindowThreadProcessId(desktop, &desktopPid);
+	GetWindowThreadProcessId(tray, &trayPid);
+	return desktopPid == GetCurrentProcessId() &&
+		trayPid == GetCurrentProcessId();
+}
+
+static DWORD RunAeroBridgeExtension(HANDLE stopEvent)
+{
+	// Wait for our own desktop and tray, not a file-manager process.
+	const ULONGLONG started = GetTickCount64();
+	while (!IsAeroShellReady())
+	{
+		DWORD wait = WaitForSingleObject(stopEvent, 250);
+		if (wait != WAIT_TIMEOUT)
+			return ERROR_CANCELLED;
+		if (GetTickCount64() - started >= 30000)
+		{
+			AeroBridgeStatus(L"Shell readiness timeout", ERROR_TIMEOUT);
+			return ERROR_TIMEOUT;
+		}
+	}
+	if (WaitForSingleObject(stopEvent, 0) != WAIT_TIMEOUT)
+		return ERROR_CANCELLED;
+
+	// Direct call: AeroBridge is statically linked into wrp64.dll.
+	DWORD result = StartAeroBridge();
+	AeroBridgeStatus(L"StartAeroBridge", result);
+	if (result != ERROR_SUCCESS)
+		return result;
+
+	WaitForSingleObject(stopEvent, INFINITE);
+	result = StopAeroBridge(3000);
+	AeroBridgeStatus(L"StopAeroBridge", result);
+	if (result != ERROR_SUCCESS)
+		AeroBridgeStatus(L"Stop pending; wrapper remains loaded", result);
+	return result;
+}
+
+static DWORD WINAPI AeroBridgeExtensionWorker(LPVOID parameter)
+{
+	HANDLE stopEvent = static_cast<HANDLE>(parameter);
+	DWORD result = RunAeroBridgeExtension(stopEvent);
+	CloseHandle(stopEvent); // thread owns its duplicate
+	return result;
+}
+
+static HANDLE StartAeroBridgeExtension(HANDLE* stopEvent)
+{
+	*stopEvent = nullptr;
+	if (g_osVersion.BuildNumber() < 14393)
+		return nullptr;
+
+	// Same HKCU values and defaults as AeroNotificationBridge itself.
+	if (!ReadAeroBridgeFlag(L"AeroEnableNotificationBridge", true) &&
+		!ReadAeroBridgeFlag(L"AeroEnableAutoPlay", true))
+	{
+		AeroBridgeStatus(L"Both features disabled", ERROR_SUCCESS);
+		return nullptr;
+	}
+
+	static LONG attempted = 0;
+	if (InterlockedCompareExchange(&attempted, 1, 0) != 0)
+		return nullptr;
+
+	// The wrapper installs process-lifetime hooks. Pin it before launching
+	// asynchronous code so a delayed stop cannot run unmapped wrapper code.
+	HMODULE wrapper = nullptr;
+	if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+		GET_MODULE_HANDLE_EX_FLAG_PIN,
+		reinterpret_cast<LPCWSTR>(&AeroBridgeExtensionWorker), &wrapper))
+		return nullptr;
+
+	HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	if (!event)
+	{
+		AeroBridgeStatus(L"CreateEventW failed", GetLastError());
+		return nullptr;
+	}
+
+	HANDLE workerEvent = nullptr;
+	if (!DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(),
+		&workerEvent, 0, FALSE, DUPLICATE_SAME_ACCESS))
+	{
+		AeroBridgeStatus(L"DuplicateHandle failed", GetLastError());
+		CloseHandle(event);
+		return nullptr;
+	}
+
+	HANDLE worker = CreateThread(nullptr, 0, AeroBridgeExtensionWorker,
+		workerEvent, 0, nullptr);
+	if (!worker)
+	{
+		AeroBridgeStatus(L"CreateThread failed", GetLastError());
+		CloseHandle(workerEvent);
+		CloseHandle(event);
+		return nullptr;
+	}
+	*stopEvent = event;
+	return worker;
+}
+
+static void StopAeroBridgeExtension(HANDLE worker, HANDLE stopEvent)
+{
+	if (!worker)
+		return;
+
+	SetEvent(stopEvent);
+	// The desktop loop has returned. Never wait indefinitely for a plugin.
+	DWORD result = WaitForSingleObject(worker, 3500);
+	if (result != WAIT_OBJECT_0)
+		AeroBridgeStatus(L"Worker still pending; no forced termination", result);
+
+	CloseHandle(worker);
+	CloseHandle(stopEvent);
+}
+#endif
+
 PVOID WINAPI SHDesktopMessageLoopNEW(PVOID p1)
 {
+#if defined(EXPLORER7_AERO_INTEGRATED)
+	HANDLE aeroStopEvent = nullptr;
+	HANDLE aeroWorker = StartAeroBridgeExtension(&aeroStopEvent);
+    // Experimental Windows 11 opt-in; disabled unless expressly enabled.
+    if (g_osVersion.BuildNumber() >= 19044 &&
+    ReadAeroBridgeFlag(L"AeroEnableAltTab", false))
+    StartEmbeddedAltTab();
+#endif
 	PVOID ret = SHDesktopMessageLoop(p1);
+#if defined(EXPLORER7_AERO_INTEGRATED)
+	StopEmbeddedAltTab();
+	StopAeroBridgeExtension(aeroWorker, aeroStopEvent);
+#endif
 	SHPtrParamAPI SHCloseDesktopHandle;
 	SHCloseDesktopHandle = (SHPtrParamAPI)GetProcAddress(GetModuleHandle(L"shell32.dll"),(LPSTR)206);
 	SHCloseDesktopHandle(p1);
@@ -423,9 +640,8 @@ void ThemeHandlesInit()
 // Terminate inactive theme engine when needed
 void EndThemeHandles()
 {
-	realloc(themeHandles->data, 0);
-	themeHandles->size = 0;
 	delete themeHandles;
+	themeHandles = nullptr;
 }
 
 // WINDOWS 11

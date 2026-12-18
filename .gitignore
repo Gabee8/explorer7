@@ -399,3 +399,39 @@ FodyWeavers.xsd
 
 # Minhook minibuild
 minhook/
+# ==========================================
+# Explorer7 Aero Integration
+# ==========================================
+
+# Compiled binaries
+*.exe
+*.dll
+*.pdb
+*.exp
+*.lib
+*.res
+*.ilk
+
+# Additional build configurations
+Release-*/
+Debug-*/
+ReleaseDLL/
+DebugDLL/
+
+# Original Windows resources
+*.mui
+*.msstyles
+
+# Local logs and dumps
+*.log
+*.dmp
+*.etl
+*.pml
+*.binlog
+
+# Local databases and credentials
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.*

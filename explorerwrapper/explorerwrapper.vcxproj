@@ -89,6 +89,14 @@
     <TargetName>wrp64</TargetName>
     <OutDir>$(SolutionDir)$(Configuration)\</OutDir>
   </PropertyGroup>
+  <!-- Use CRTOnly first; Full links the entire AeroBridge into wrp64.dll. -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <AeroMode Condition="'$(AeroMode)'==''">CRTOnly</AeroMode>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' And ('$(AeroMode)'=='CRTOnly' Or '$(AeroMode)'=='Full')">
+    <IntDir>$(MSBuildProjectDirectory)\x64\Release-$(AeroMode)\</IntDir>
+    <OutDir>$(MSBuildProjectDirectory)\..\Release-$(AeroMode)\</OutDir>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -101,6 +109,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>shlwapi.lib;uxtheme.lib;dwmapi.lib;comctl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <DelayLoadDLLs>comctl32.dll;shlwapi.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -115,6 +124,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>Netapi32.lib;shlwapi.lib;uxtheme.lib;dwmapi.lib;comctl32.lib;libMinHook.x64.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <DelayLoadDLLs>comctl32.dll;shlwapi.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
@@ -128,7 +138,7 @@
       <FavorSizeOrSpeed>Neither</FavorSizeOrSpeed>
       <ExceptionHandling>false</ExceptionHandling>
       <BufferSecurityCheck>false</BufferSecurityCheck>
-      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
     </ClCompile>
     <Link>
@@ -136,7 +146,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
+      <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
       <EntryPointSymbol>DllMain</EntryPointSymbol>
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <DataExecutionPrevention>false</DataExecutionPrevention>
@@ -161,7 +171,7 @@
       <FavorSizeOrSpeed>Neither</FavorSizeOrSpeed>
       <ExceptionHandling>false</ExceptionHandling>
       <BufferSecurityCheck>false</BufferSecurityCheck>
-      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
       <LanguageStandard>Default</LanguageStandard>
       <LanguageStandard_C>Default</LanguageStandard_C>
@@ -172,7 +182,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
-      <EntryPointSymbol>DllMain</EntryPointSymbol>
+      <EntryPointSymbol Condition="'$(AeroMode)'!='CRTOnly' And '$(AeroMode)'!='Full'">DllMain</EntryPointSymbol>
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <DataExecutionPrevention>false</DataExecutionPrevention>
       <Profile>false</Profile>
@@ -185,12 +195,20 @@
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
     <PreBuildEvent>
-      <Command>if exist ..\minhook\build\VC17\lib\Release\libMinHook.x64.lib copy /Y ..\minhook\build\VC17\lib\Release\libMinHook.x64.lib $(ProjectDir)</Command>
+      <Command>if exist "..\minhook\build\VC17\lib\Release\libMinHook.x64.lib" copy /Y "..\minhook\build\VC17\lib\Release\libMinHook.x64.lib" "$(ProjectDir)libMinHook.x64.lib"</Command>
     </PreBuildEvent>
     <PostBuildEvent>
       <Command>
       </Command>
     </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">
+    <ClCompile>
+      <PreprocessorDefinitions>EXPLORER7_AERO_INTEGRATED;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="AddressImports.h" />
@@ -258,6 +276,7 @@
     <ClCompile Include="ImmersiveFactory.cpp" />
     <ClCompile Include="ImmersiveShell.cpp" />
     <ClCompile Include="minCRT.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64' And ('$(AeroMode)'=='CRTOnly' Or '$(AeroMode)'=='Full')">true</ExcludedFromBuild>
       <WholeProgramOptimization Condition="'$(Configuration)|$(Platform)'=='Release|x64'">false</WholeProgramOptimization>
     </ClCompile>
     <ClCompile Include="PinnedList.cpp" />
@@ -282,7 +301,67 @@
     <ClCompile Include="OSVersion.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="AltTab\AltTabIntegration.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'!='Release|x64' Or '$(AeroMode)'!='Full'">true</ExcludedFromBuild>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="AltTab\AltTabCompatibility.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'!='Release|x64' Or '$(AeroMode)'!='Full'">true</ExcludedFromBuild>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="AltTab\AltTabIcons.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'!='Release|x64' Or '$(AeroMode)'!='Full'">true</ExcludedFromBuild>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="AeroBridge\AeroNotificationBridge.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'!='Release|x64' Or '$(AeroMode)'!='Full'">true</ExcludedFromBuild>
+      <ObjectFileName Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">$(IntDir)Aero_AeroNotificationBridge.obj</ObjectFileName>
+      <LanguageStandard Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">stdcpp20</LanguageStandard>
+      <ExceptionHandling Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">Sync</ExceptionHandling>
+      <ConformanceMode Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">true</ConformanceMode>
+      <RuntimeTypeInfo Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">true</RuntimeTypeInfo>
+      <PreprocessorDefinitions Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">AERO_BRIDGE_DLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="AeroBridge\AutoPlay.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'!='Release|x64' Or '$(AeroMode)'!='Full'">true</ExcludedFromBuild>
+      <ObjectFileName Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">$(IntDir)Aero_AutoPlay.obj</ObjectFileName>
+      <LanguageStandard Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">stdcpp20</LanguageStandard>
+      <ExceptionHandling Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">Sync</ExceptionHandling>
+      <ConformanceMode Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">true</ConformanceMode>
+      <RuntimeTypeInfo Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">true</RuntimeTypeInfo>
+      <PreprocessorDefinitions Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">AERO_BRIDGE_DLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalOptions Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="AeroBridge\sqlite3.c">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'!='Release|x64' Or '$(AeroMode)'!='Full'">true</ExcludedFromBuild>
+      <CompileAs Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">CompileAsC</CompileAs>
+      <WholeProgramOptimization Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">false</WholeProgramOptimization>
+      <ObjectFileName Condition="'$(Configuration)|$(Platform)'=='Release|x64' And '$(AeroMode)'=='Full'">$(IntDir)Aero_sqlite3.obj</ObjectFileName>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="AltTab\AltTabIntegration.h" />
+    <ClInclude Include="AltTab\AltTabCompatibility.h" />
+    <ClInclude Include="AltTab\AltTabIcons.h" />
+    <ClInclude Include="AeroBridge\AutoPlay.h" />
+    <ClInclude Include="AeroBridge\AeroModule.h" />
+    <ClInclude Include="AeroBridge\AeroLifecycle.h" />
+    <ClInclude Include="AeroBridge\DebugLog.h" />
+    <ClInclude Include="AeroBridge\resource.h" />
+    <ClInclude Include="AeroBridge\sqlite3.h" />
+  </ItemGroup>
+  <ItemGroup>
     <ResourceCompile Include="wrapper.rc" />
+    <ResourceCompile Include="AeroBridge\AeroAutoPlay.rc">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'!='Release|x64' Or '$(AeroMode)'!='Full'">true</ExcludedFromBuild>
+    </ResourceCompile>
   </ItemGroup>
   <ItemGroup>
     <Image Include="res\icon1.ico" />
