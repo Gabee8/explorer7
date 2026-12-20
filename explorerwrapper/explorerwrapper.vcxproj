@@ -248,6 +248,7 @@
     <ClInclude Include="OSVersion.h" />
     <ClInclude Include="OptionConfig.h" />
     <ClInclude Include="util.h" />
+    <ClInclude Include="PrintQueue\ClassicPrintQueue.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AppResolverNotify.cpp" />
@@ -299,6 +300,7 @@
     <ClCompile Include="UserAssist.cpp" />
     <ClCompile Include="explorer_wrappers.cpp" />
     <ClCompile Include="OSVersion.cpp" />
+    <ClCompile Include="PrintQueue\ClassicPrintQueue.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AltTab\AltTabIntegration.cpp">

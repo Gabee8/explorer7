@@ -5,6 +5,11 @@
 
 explorer7 is a **wrapper library** that allows Windows 7's explorer.exe to run properly on modern Windows versions, aiming to resurrect the original Windows 7 shell experience.
 
+> **This repository is Gabee's independent Explorer7 fork (Aero Integration), not the upstream Explorer7 project.**
+> See [Aero Integration](#explorer7--aero-integration) for the additional features, configuration and build instructions,
+> and [Releases](https://github.com/Gabee8/explorer7/releases) for downloadable builds.
+> The original project documentation below is retained for reference; its support statements and development milestones refer to upstream Explorer7.
+
 <details>
   <summary>Screenshots</summary>
 
@@ -279,15 +284,27 @@ We reserve every right to act against unauthorised usage of the software, as out
 An extended version of Explorer7 that integrates additional Aero-era
 desktop functionality into the Windows 10 and Windows 11 environment.
 
-All three components are integrated into the Explorer7 wrapper.
+All four components are integrated into the Explorer7 wrapper.
 No Windhawk installation or Windhawk scripts are required.
+
+## v1.0 Beta 2
+
+- Restores the classic printer queue when opening a supported modern print-queue notification-area action.
+- Improves application icon resolution for classic notification balloons, including Windows Security and print notifications.
+- Retains application icons in the temporary notification-area icon for packaged applications such as Snipping Tool, while desktop and system notifications keep the bridge information icon.
+- Extends compatibility testing to Windows 11 26H2.
+
+The new icon resolution does not move balloons or modify existing application tray icons.
 
 ## Features
 
 ### Aero Notification Bridge
 
 - Forwards modern Windows toast notifications as classic notification balloons.
-- Preserves application names, notification text and application icons.
+- Preserves application names and notification text; resolves application icons when available.
+- Uses WinRT application logos, registered local icon files or resources, and AppsFolder icons. As a last application-icon fallback, attempts to extract the first icon from a module referenced by registered DisplayName metadata.
+- Packaged applications retain their own temporary tray icon; desktop and system notifications keep the bridge's information icon while displaying the resolved application icon in the balloon.
+- Falls back to a standard information icon if no usable application icon is found.
 - Supports original notification activation on supported applications.
 - Supports modern UWP and desktop application notifications.
 - Displays the notification area icon only when needed.
@@ -319,6 +336,14 @@ No Windhawk installation or Windhawk scripts are required.
 - Compatibility handling for tested Windows 10 and Windows 11 builds.
 - Fallback to the baseline shell behavior if initialization fails,
   the required DLL is missing, or the feature is disabled.
+
+### Classic Print Queue
+
+- Optional restoration of the classic Win32 printer queue from the notification-area printer action on Windows versions that use the modern print-queue URI.
+- Supports printer names with Unicode characters and multiple printer names in the same activation request.
+- Opens the classic queue using the installed Windows printing components.
+- Intercepts the supported print-notification activation path only; other printing operations are unchanged.
+- Falls back to native behavior when the feature is disabled or the supported activation path cannot be intercepted.
 
 ## Requirements
 
@@ -371,12 +396,13 @@ All settings are DWORD (32-bit) values.
 | AeroEnableNotificationBridge | 1 | Enable notification forwarding |
 | AeroEnableAutoPlay | 1 | Enable the AutoPlay integration |
 | AeroEnableAltTab | 0 | Enable Aero Alt+Tab |
+| EnableClassicPrintQueue | 0 | Restore the classic printer queue for supported notification-area print actions |
 | AeroEnableDebugLog | 0 | Enable diagnostic logging |
 
 Value 1 enables the feature.
 Value 0 disables the feature.
 
-Example registry configuration enabling all three features:
+Example registry configuration enabling all four features:
 
 ```reg
 Windows Registry Editor Version 5.00
@@ -385,6 +411,7 @@ Windows Registry Editor Version 5.00
 "AeroEnableNotificationBridge"=dword:00000001
 "AeroEnableAutoPlay"=dword:00000001
 "AeroEnableAltTab"=dword:00000001
+"EnableClassicPrintQueue"=dword:00000001
 "AeroEnableDebugLog"=dword:00000000
 ```
 
@@ -432,10 +459,13 @@ $toolset = ([xml](Get-Content ".\explorerwrapper\explorerwrapper.vcxproj" -Raw))
 
 Copy-Item ".\minhook\build\VC17\lib\Release\libMinHook.x64.lib" ".\explorerwrapper\libMinHook.x64.lib" -Force
 
-& $msbuild "explorerwrapper\explorerwrapper.vcxproj" /t:Rebuild /p:Configuration=Release /p:Platform=x64
+& $msbuild "explorerwrapper\explorerwrapper.vcxproj" /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:AeroMode=Full /m
 ```
 
-Adjust the MSBuild path if necessary.
+Adjust the MSBuild path if necessary. The `AeroMode=Full` property is required
+to include the Aero Integration features in this Release x64 build.
+Rebuild MinHook locally with the matching toolset rather than committing the modified
+`libMinHook.x64.lib`. If the MinHook build fails, resolve that error before proceeding.
 
 ## Tested Windows Versions
 
@@ -444,8 +474,12 @@ Adjust the MSBuild path if necessary.
 | Windows 10 LTSC 2021 (19044) | Tested |
 | Windows 11 23H2 (22631) | Tested |
 | Windows 11 24H2 (26100) | Tested |
+| Windows 11 26H2 | Initial compatibility test passed |
 
 English and Hungarian localization have been tested.
+
+The table summarizes development testing across the Aero Integration builds;
+not every feature and configuration has been exhaustively retested on every OS.
 
 These results represent initial development testing and do not
 guarantee compatibility with every system configuration or
@@ -461,6 +495,12 @@ future Windows update.
 - Compatibility with every registered AutoPlay handler is not guaranteed.
 - Aero Alt+Tab uses undocumented Windows APIs that may change in future
   Windows versions.
+- Application icon lookup is best-effort. The first icon of a registered module
+  may be generic or may not represent the sending application.
+- Classic Print Queue depends on the compatible native print-notification
+  activation path. Unsupported configurations fall back to native behavior.
+- An intermittent Snipping Tool hang after notification activation has been
+  observed during testing; the cause has not been established or reliably reproduced.
 - Original Windows resources must be supplied separately.
 
 ## Bug Reports
@@ -470,7 +510,7 @@ Please use GitHub Issues to report problems.
 Include the following information:
 
 - Windows version and build number.
-- Explorer7 version.
+- Explorer7 / Aero Integration version and whether the Full build is used.
 - System display language.
 - Enabled Aero Integration features.
 - Steps to reproduce the issue.

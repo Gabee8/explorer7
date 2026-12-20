@@ -19,6 +19,8 @@
 #include <fcntl.h>
 #include <conio.h>
 #include <cwchar>
+#include <cerrno>
+#include <climits>
 #include <cstdint>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -75,6 +77,7 @@ struct Balloon
     std::wstring appId{};
     std::wstring launchArgs{};
     std::wstring activationType{};
+    bool useAppTrayIcon = false;
 };
 static OwnedIcon activeIcon;
 static std::wstring activeAppId;
@@ -507,46 +510,14 @@ static void OpenNotificationApp(std::wstring const& appId)
 }
 
 
-static OwnedIcon ReadAppIcon(
-    winrt::Windows::ApplicationModel::AppDisplayInfo const& display)
+static OwnedIcon NormalizeAppIcon(
+    IWICImagingFactory* factory, IWICBitmapDecoder* decoder)
 {
     int w = GetSystemMetrics(SM_CXICON);
     int h = GetSystemMetrics(SM_CYICON);
 
     if (w <= 0 || h <= 0 || w > 256 || h > 256)
         return {};
-
-    // Nagyobb felbontású forráskép lekérése
-    auto ref = display.GetLogo(
-        winrt::Windows::Foundation::Size{ 128.0f, 128.0f });
-
-    if (!ref)
-        return {};
-
-    auto stream = ref.OpenReadAsync().get();
-
-    if (!stream || stream.Size() == 0 ||
-        stream.Size() > 16ULL * 1024 * 1024)
-        return {};
-
-    com_ptr<IStream> input;
-
-    check_hresult(CreateStreamOverRandomAccessStream(
-        get_unknown(stream),
-        __uuidof(IStream),
-        input.put_void()));
-
-    auto factory = create_instance<IWICImagingFactory>(
-        CLSID_WICImagingFactory,
-        CLSCTX_INPROC_SERVER);
-
-    com_ptr<IWICBitmapDecoder> decoder;
-
-    check_hresult(factory->CreateDecoderFromStream(
-        input.get(),
-        nullptr,
-        WICDecodeMetadataCacheOnLoad,
-        decoder.put()));
 
     com_ptr<IWICBitmapFrameDecode> frame;
 
@@ -750,6 +721,224 @@ static OwnedIcon ReadAppIcon(
     return result;
 }
 
+static OwnedIcon ReadAppIcon(
+    winrt::Windows::ApplicationModel::AppDisplayInfo const& display)
+{
+    // Nagyobb felbontású forráskép lekérése
+    auto ref = display.GetLogo(
+        winrt::Windows::Foundation::Size{ 128.0f, 128.0f });
+
+    if (!ref)
+        return {};
+
+    auto stream = ref.OpenReadAsync().get();
+
+    if (!stream || stream.Size() == 0 ||
+        stream.Size() > 16ULL * 1024 * 1024)
+        return {};
+
+    com_ptr<IStream> input;
+
+    check_hresult(CreateStreamOverRandomAccessStream(
+        get_unknown(stream),
+        __uuidof(IStream),
+        input.put_void()));
+
+    auto factory = create_instance<IWICImagingFactory>(
+        CLSID_WICImagingFactory,
+        CLSCTX_INPROC_SERVER);
+
+    com_ptr<IWICBitmapDecoder> decoder;
+
+    check_hresult(factory->CreateDecoderFromStream(
+        input.get(),
+        nullptr,
+        WICDecodeMetadataCacheOnLoad,
+        decoder.put()));
+
+    return NormalizeAppIcon(factory.get(), decoder.get());
+}
+
+// Registry icon metadata is read-only. Paths must refer to local files.
+static std::wstring ReadAppRegistrationValue(
+    std::wstring const& appId, LPCWSTR valueName)
+{
+    if (appId.empty() || appId.find_first_of(L"\\/") != std::wstring::npos)
+        return {};
+
+    std::wstring key = L"AppUserModelId\\" + appId;
+    wchar_t buffer[32768]{};
+    DWORD size = sizeof(buffer);
+    if (RegGetValueW(HKEY_CLASSES_ROOT, key.c_str(), valueName,
+        RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, buffer, &size)
+        != ERROR_SUCCESS)
+        return {};
+
+    return buffer;
+}
+
+static std::wstring TrimIconLocation(std::wstring text)
+{
+    auto first = text.find_first_not_of(L" \t\r\n");
+    if (first == std::wstring::npos)
+        return {};
+    return text.substr(first, text.find_last_not_of(L" \t\r\n") - first + 1);
+}
+
+// Accept a direct path or a shell resource location: @file.dll,-123.
+// For DisplayName the numeric suffix identifies a STRING, not an icon.
+static bool ParseIconLocation(std::wstring location, bool displayName,
+    std::wstring& path, int& iconIndex)
+{
+    location = TrimIconLocation(std::move(location));
+    if (location.empty())
+        return false;
+
+    bool indirect = location.front() == L'@';
+    if (displayName && !indirect)
+        return false;
+    if (indirect)
+        location.erase(0, 1);
+
+    iconIndex = 0;
+    bool hasIndex = false;
+    auto comma = location.rfind(L',');
+    if (comma != std::wstring::npos) {
+        auto suffix = TrimIconLocation(location.substr(comma + 1));
+        wchar_t* end = nullptr;
+        errno = 0;
+        long value = std::wcstol(suffix.c_str(), &end, 10);
+        if (!suffix.empty() && end != suffix.c_str() && *end == L'\0' &&
+            errno != ERANGE && value >= INT_MIN && value <= INT_MAX) {
+            iconIndex = static_cast<int>(value);
+            location.resize(comma);
+            hasIndex = true;
+        }
+    }
+    if (displayName) {
+        if (!hasIndex)
+            return false;
+        iconIndex = 0; // Never use the DisplayName string's resource ID.
+    }
+    else if (indirect && !hasIndex)
+        return false;
+
+    path = TrimIconLocation(std::move(location));
+    if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"')
+        path = path.substr(1, path.size() - 2);
+
+    return !path.empty() && path.find(L'"') == std::wstring::npos;
+}
+
+static OwnedIcon ReadLocalRegisteredIcon(std::wstring const& path,
+    int iconIndex, bool allowResource)
+{
+    if (path.size() < 7 || path[1] != L':' || path[2] != L'\\')
+        return {};
+
+    wchar_t root[] = { path[0], L':', L'\\', L'\0' };
+    if (GetDriveTypeW(root) != DRIVE_FIXED)
+        return {};
+
+    auto extension = path.c_str() + path.size() - 4;
+    bool isPng = _wcsicmp(extension, L".png") == 0;
+    bool isResource = _wcsicmp(extension, L".exe") == 0 ||
+                      _wcsicmp(extension, L".dll") == 0 ||
+                      _wcsicmp(extension, L".ico") == 0;
+    if (!isPng && (!allowResource || !isResource))
+        return {};
+
+    WIN32_FILE_ATTRIBUTE_DATA attrs{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attrs) ||
+        (attrs.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        attrs.nFileSizeHigh || !attrs.nFileSizeLow ||
+        (isPng && attrs.nFileSizeLow > 16 * 1024 * 1024))
+        return {};
+
+    if (isResource) {
+        HICON rawIcon = nullptr;
+        UINT count = ExtractIconExW(path.c_str(), iconIndex,
+            &rawIcon, nullptr, 1);
+        OwnedIcon icon(rawIcon);
+        if (count != 1 || !icon)
+            return {};
+        return icon;
+    }
+
+    try {
+        auto factory = create_instance<IWICImagingFactory>(
+            CLSID_WICImagingFactory, CLSCTX_INPROC_SERVER);
+        com_ptr<IWICBitmapDecoder> decoder;
+        check_hresult(factory->CreateDecoderFromFilename(
+            path.c_str(), nullptr, GENERIC_READ,
+            WICDecodeMetadataCacheOnLoad, decoder.put()));
+
+        return NormalizeAppIcon(factory.get(), decoder.get());
+    }
+    catch (hresult_error const& ex) {
+        DebugLog() << L"[AppIcon] IconUri error: " << ex.message().c_str() << L"\n";
+        return {};
+    }
+}
+
+static OwnedIcon ReadRegisteredAppIcon(std::wstring const& appId,
+    bool allowResource, bool displayName = false)
+{
+    LPCWSTR valueName = displayName ? L"DisplayName" : L"IconUri";
+    auto location = ReadAppRegistrationValue(appId, valueName);
+    std::wstring path;
+    int iconIndex = 0;
+    if (!ParseIconLocation(std::move(location), displayName, path, iconIndex))
+        return {};
+
+    // REG_EXPAND_SZ is expanded by RegGetValueW; handle REG_SZ with variables too.
+    if (path.find(L'%') != std::wstring::npos) {
+        wchar_t expanded[32768]{};
+        DWORD length = ExpandEnvironmentStringsW(path.c_str(), expanded,
+            ARRAYSIZE(expanded));
+        if (!length || length > ARRAYSIZE(expanded))
+            return {};
+        path = expanded;
+    }
+
+    auto icon = ReadLocalRegisteredIcon(path, iconIndex, allowResource);
+    if (icon)
+        DebugLog() << L"[AppIcon] Registry " << valueName
+                   << (displayName ? L" module fallback: " : L": ")
+                   << path << L" (index " << iconIndex << L")\n";
+    return icon;
+}
+
+// Desktop applications may not provide a WinRT logo.
+static OwnedIcon ReadAppsFolderIcon(std::wstring const& appId)
+{
+    if (appId.empty())
+        return {};
+
+    std::wstring path = L"shell:AppsFolder\\" + appId;
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    HRESULT hr = SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr);
+    if (FAILED(hr) || !pidl) {
+        if (pidl) CoTaskMemFree(pidl);
+        DebugLog() << L"[AppIcon] AppsFolder resolve failed: " << appId
+                   << L" (0x" << std::hex << static_cast<unsigned>(hr)
+                   << std::dec << L")\n";
+        return {};
+    }
+
+    SHFILEINFOW info{};
+    auto result = SHGetFileInfoW(reinterpret_cast<LPCWSTR>(pidl), 0,
+        &info, sizeof(info), SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON);
+    CoTaskMemFree(pidl);
+
+    OwnedIcon icon(info.hIcon);
+    if (!result || !icon)
+        return {};
+
+    DebugLog() << L"[AppIcon] AppsFolder icon: " << appId << L"\n";
+    return icon;
+}
+
 static std::deque<Balloon> pending;
 static bool iconAdded = false, busy = false, polling = false;
 static ULONGLONG sentAt = 0;
@@ -798,31 +987,26 @@ static void SendNext(HWND hwnd)
     bool sent = false;
     if (iconAdded) {
         auto nid = MakeIconData(hwnd);
-       nid.uFlags = NIF_INFO | NIF_ICON;
+        // Packaged applications retain their own temporary tray icon.
+        // Desktop and system notifications keep the bridge information icon.
+        nid.uFlags = NIF_INFO;
+        if (item.useAppTrayIcon && item.icon) {
+            nid.uFlags |= NIF_ICON;
+            nid.hIcon = item.icon.get();
+        }
+        nid.dwInfoFlags = item.icon
+            ? (NIIF_USER | NIIF_LARGE_ICON)
+            : (NIIF_INFO | NIIF_LARGE_ICON);
+        nid.hBalloonIcon = item.icon.get();
 
-nid.hIcon = item.icon
-    ? item.icon.get()
-    : LoadIconW(nullptr, IDI_INFORMATION);
-
-nid.dwInfoFlags = item.icon
-    ? (NIIF_USER | NIIF_LARGE_ICON)
-    : (NIIF_INFO | NIIF_LARGE_ICON);
-
-nid.hBalloonIcon = nullptr;
         CopyText(nid.szInfoTitle, item.title);
         CopyText(nid.szInfo, item.body);
         sent = Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
-        if (!sent && item.icon) {
-            DebugLog() << L"Custom icon modify failed; trying standard balloon.\n";
+        if (!sent) {
+            DebugLog() << L"Balloon modify failed; trying standard balloon.\n";
             nid.uFlags = NIF_INFO;
             nid.hIcon = nullptr;
-            nid.dwInfoFlags = NIIF_INFO;
-            sent = Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
-        }
-        if (!sent && !item.icon) {
-            // Exactly the same flags as the working 0.4 version.
-            nid.uFlags = NIF_INFO;
-            nid.hIcon = nullptr;
+            nid.hBalloonIcon = nullptr;
             nid.dwInfoFlags = NIIF_INFO;
             sent = Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
         }
@@ -964,6 +1148,25 @@ std::wstring app = display.DisplayName().c_str();
                 catch (hresult_error const& ex) {
                     DebugLog() << L"App icon error: " << ex.message().c_str() << L"\n";
                 }
+                bool useAppTrayIcon = false;
+                try {
+                    useAppTrayIcon = appId.find(L'!') != std::wstring::npos &&
+                                     !appInfo.PackageFamilyName().empty();
+                }
+                catch (hresult_error const&) {}
+
+                // Do not change packaged-app icon resolution.
+                const bool allowResource = appId.find(L'!') == std::wstring::npos;
+                if (!icon)
+                    icon = ReadRegisteredAppIcon(appId, allowResource);
+                if (!icon)
+                    icon = ReadAppsFolderIcon(appId);
+                if (!icon && allowResource)
+                    icon = ReadRegisteredAppIcon(appId, true, true);
+
+                DebugLog() << L"[AppIcon] Tray icon: "
+                           << (useAppTrayIcon && icon ? L"application" : L"information")
+                           << L"\n";
                 DebugLog() << L"App icon: " << (icon ? L"OK" : L"fallback") << L"\n";
                 pending.push_back({
     std::move(title),
@@ -971,7 +1174,8 @@ std::wstring app = display.DisplayName().c_str();
     std::move(icon),
     std::move(appId),
     std::move(launchArgs),
-    std::move(activationType)
+    std::move(activationType),
+    useAppTrayIcon
                     });
             }
             catch (hresult_error const& ex) {

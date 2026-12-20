@@ -41,6 +41,7 @@
 #if defined(EXPLORER7_AERO_INTEGRATED)
 #include "AeroBridge/AeroLifecycle.h"
 #include "AltTab/AltTabIntegration.h"
+#include "PrintQueue/ClassicPrintQueue.h"
 #endif
 //new load
 static DWORD WINAPI NotifyModernSessionComplete(LPVOID)
@@ -344,22 +345,44 @@ static void StopAeroBridgeExtension(HANDLE worker, HANDLE stopEvent)
 PVOID WINAPI SHDesktopMessageLoopNEW(PVOID p1)
 {
 #if defined(EXPLORER7_AERO_INTEGRATED)
-	HANDLE aeroStopEvent = nullptr;
-	HANDLE aeroWorker = StartAeroBridgeExtension(&aeroStopEvent);
-    // Experimental Windows 11 opt-in; disabled unless expressly enabled.
+
+    HANDLE aeroStopEvent = nullptr;
+    HANDLE aeroWorker =
+        StartAeroBridgeExtension(&aeroStopEvent);
+
+    // Aero Alt+Tab
     if (g_osVersion.BuildNumber() >= 19044 &&
-    ReadAeroBridgeFlag(L"AeroEnableAltTab", false))
-    StartEmbeddedAltTab();
+        ReadAeroBridgeFlag(L"AeroEnableAltTab", false))
+    {
+        StartEmbeddedAltTab();
+    }
+
+    // Classic Print Queue
+    if (ReadAeroBridgeFlag(L"EnableClassicPrintQueue", false))
+    {
+        StartClassicPrintQueue(
+            ReadAeroBridgeFlag(L"AeroEnableDebugLog", false));
+    }
+
 #endif
-	PVOID ret = SHDesktopMessageLoop(p1);
+
+    PVOID ret = SHDesktopMessageLoop(p1);
+
 #if defined(EXPLORER7_AERO_INTEGRATED)
-	StopEmbeddedAltTab();
-	StopAeroBridgeExtension(aeroWorker, aeroStopEvent);
+
+    StopClassicPrintQueue();
+    StopEmbeddedAltTab();
+    StopAeroBridgeExtension(aeroWorker, aeroStopEvent);
+
 #endif
-	SHPtrParamAPI SHCloseDesktopHandle;
-	SHCloseDesktopHandle = (SHPtrParamAPI)GetProcAddress(GetModuleHandle(L"shell32.dll"),(LPSTR)206);
-	SHCloseDesktopHandle(p1);
-	return ret;
+
+    SHPtrParamAPI SHCloseDesktopHandle;
+    SHCloseDesktopHandle = (SHPtrParamAPI)GetProcAddress(
+        GetModuleHandle(L"shell32.dll"), (LPSTR)206);
+
+    SHCloseDesktopHandle(p1);
+
+    return ret;
 }
 
 DWORD WINAPI CTray__SyncThreadProc_hook(LPVOID lpParameter)
